@@ -17,13 +17,41 @@ import (
 	"time"
 )
 
-const (
-	githubRepo   = "chenhg5/cc-connect"
-	githubAPI    = "https://api.github.com/repos/" + githubRepo + "/releases/latest"
+// Update source. Defaults to upstream; forks can retarget the self-updater
+// without touching any call site.
+//
+//   - Build time:  -ldflags "-X main.githubRepo=owner/repo -X main.giteeRepo="
+//   - Run time:    CC_UPDATE_GITHUB_REPO / CC_UPDATE_GITEE_REPO
+//
+// Setting the Gitee repo to an empty string disables the Gitee lookup, which
+// otherwise runs first and would still resolve against upstream.
+var (
+	githubRepo = "chenhg5/cc-connect"
+	giteeRepo  = "cg33/cc-connect"
+
+	githubAPI    string
+	githubAllAPI string
+	downloadBase string
+	giteeAPI     string
+)
+
+func init() {
+	if v, ok := os.LookupEnv("CC_UPDATE_GITHUB_REPO"); ok {
+		if v = strings.TrimSpace(v); v != "" {
+			githubRepo = v
+		}
+	}
+	if v, ok := os.LookupEnv("CC_UPDATE_GITEE_REPO"); ok {
+		giteeRepo = strings.TrimSpace(v)
+	}
+
+	githubAPI = "https://api.github.com/repos/" + githubRepo + "/releases/latest"
 	githubAllAPI = "https://api.github.com/repos/" + githubRepo + "/releases"
 	downloadBase = "https://github.com/" + githubRepo + "/releases/download"
-	giteeAPI     = "https://gitee.com/api/v5/repos/cg33/cc-connect/releases/latest"
-)
+	if giteeRepo != "" {
+		giteeAPI = "https://gitee.com/api/v5/repos/" + giteeRepo + "/releases/latest"
+	}
+}
 
 // cachedLatestVersion 缓存最新版本信息，避免频繁请求API
 var cachedLatestVersion struct {
@@ -63,6 +91,9 @@ func fetchLatestStableReleaseAsync() {
 
 // fetchLatestStableFromGitee 从Gitee获取最新稳定版本
 func fetchLatestStableFromGitee() (*githubRelease, error) {
+	if giteeAPI == "" {
+		return nil, fmt.Errorf("gitee mirror disabled")
+	}
 	client := &http.Client{Timeout: 3 * time.Second}
 	req, _ := http.NewRequest("GET", giteeAPI, nil)
 	req.Header.Set("Accept", "application/json")

@@ -3,14 +3,22 @@ MODULE     := github.com/chenhg5/cc-connect
 CMD        := ./cmd/cc-connect
 DIST       := dist
 
-VERSION := v1.5.1-beta.1
+VERSION := v1.5.1-dou.1
 COMMIT     := $(shell git rev-parse --short HEAD 2>/dev/null || echo "none")
 BUILD_TIME := $(shell date -u '+%Y-%m-%dT%H:%M:%SZ')
+
+# 自建发版线：把自更新指向自己的 fork。
+# GITEE_REPO 留空表示禁用 Gitee 查询（更新器默认先查 Gitee，不清空会打回上游）。
+# 想临时切回上游验证：make build UPDATE_REPO=chenhg5/cc-connect GITEE_REPO=cg33/cc-connect
+UPDATE_REPO := doulongfei/cc-connect
+GITEE_REPO  :=
 
 LDFLAGS := -s -w \
   -X main.version=$(VERSION) \
   -X main.commit=$(COMMIT) \
-  -X main.buildTime=$(BUILD_TIME)
+  -X main.buildTime=$(BUILD_TIME) \
+  -X main.githubRepo=$(UPDATE_REPO) \
+  -X main.giteeRepo=$(GITEE_REPO)
 
 PLATFORMS := \
   linux/amd64 \
