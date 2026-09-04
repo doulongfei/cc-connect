@@ -1,0 +1,93 @@
+name: Release
+
+# 自建发版线：推一个 v* tag 就自动构建全平台产物并发布 Release。
+# 上游没有这个 workflow（ci.yml 里的 `release: types: [published]` 只是在
+# 发布后重跑测试，既不构建也不上传），所以这是本 fork 新增的。
+#
+# 发版：
+#   1. 改 Makefile 的 VERSION（保持与 tag 一致，便于本地构建复现）
+#   2. git tag v1.5.1-dou.2 && git push fork v1.5.1-dou.2
+#
+# VERSION 从 tag 名注入，命令行赋值会覆盖 Makefile 里的默认值。
+# UPDATE_REPO / GITEE_REPO 用 Makefile 的默认值（指向本 fork、禁用 Gitee）。
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要发布的 tag（须已存在）'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    # 只在本 fork 触发。万一这个文件被合回上游，不会在那边误发版。
+    if: github.repository == 'doulongfei/cc-connect'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'pnpm'
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Build web assets
+        working-directory: web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: 'go.mod'
+          cache: true
+
+      - name: Resolve version
+        id: ver
+        run: echo "version=${{ github.event.inputs.tag || github.ref_name }}" >> "$GITHUB_OUTPUT"
+
+      # release-all 依赖 `web clean`，所以 make 还会再跑一次 web 目标。
+      # 该目标是 `if [ ! -d web/node_modules ]; then npm install; fi; npm run build`——
+      # 上一步 pnpm 已装好 node_modules，所以它跳过安装、只重跑一次 vite build（约 2s）。
+      # 保留上面的 pnpm 预构建是为了走 frozen-lockfile，与 ci.yml 一致；
+      # 否则 make 里的 npm install 会无视 pnpm-lock.yaml 重新解析依赖。
+      # clean 只删仓库根的 dist/，不碰 web/dist。
+      - name: Build all platforms
+        run: make release-all VERSION=${{ steps.ver.outputs.version }}
+
+      - name: Verify artifacts match updater expectations
+        run: |
+          set -e
+          ls -la dist/
+          # 更新器按 cc-connect-{tag}-{goos}-{goarch}.tar.gz 拼资产名，
+          # 对不上就会静默找不到更新。这里硬校验一次。
+          expected="dist/cc-connect-${{ steps.ver.outputs.version }}-linux-amd64.tar.gz"
+          test -f "$expected" || { echo "缺少 $expected"; exit 1; }
+          echo "OK: $expected"
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ steps.ver.outputs.version }}" \
+            dist/*.tar.gz dist/*.zip dist/checksums.txt \
+            --repo "${{ github.repository }}" \
+            --title "${{ steps.ver.outputs.version }}" \
+            --generate-notes
